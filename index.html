@@ -1,0 +1,774 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Beyond All Reason — RTS Command Center</title>
+<style>
+:root {
+  --bg: #0a0e17;
+  --panel: rgba(10, 14, 23, 0.92);
+  --cyan: #00e5ff;
+  --amber: #ffab00;
+  --red: #ff1744;
+  --green: #00e676;
+  --purple: #b388ff;
+  --grid: rgba(0, 229, 255, 0.06);
+}
+* { margin: 0; padding: 0; box-sizing: border-box; }
+body { background: var(--bg); color: #ccc; font-family: 'Segoe UI', system-ui, sans-serif; overflow: hidden; height: 100vh; }
+#game-container { display: flex; height: 100vh; }
+#map-panel { flex: 1; position: relative; }
+#sidebar { width: 340px; background: var(--panel); border-left: 2px solid rgba(0,229,255,0.2); display: flex; flex-direction: column; overflow-y: auto; }
+#sidebar h2 { padding: 12px 16px; font-size: 16px; color: var(--cyan); border-bottom: 1px solid rgba(0,229,255,0.15); text-transform: uppercase; letter-spacing: 2px; }
+.panel-section { padding: 12px 16px; border-bottom: 1px solid rgba(0,229,255,0.08); }
+.panel-section h3 { font-size: 12px; color: var(--amber); text-transform: uppercase; letter-spacing: 1px; margin-bottom: 8px; }
+.resource-bar { display: flex; gap: 16px; margin-bottom: 8px; }
+.resource { display: flex; align-items: center; gap: 6px; font-size: 14px; font-weight: 600; }
+.resource .icon { font-size: 16px; }
+.metal { color: var(--amber); }
+.crystal { color: var(--cyan); }
+.energy { color: var(--green); }
+.unit-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+.unit-btn { background: rgba(0,229,255,0.08); border: 1px solid rgba(0,229,255,0.2); color: #ccc; padding: 8px 4px; border-radius: 4px; cursor: pointer; font-size: 11px; text-align: center; transition: all 0.2s; }
+.unit-btn:hover { background: rgba(0,229,255,0.2); border-color: var(--cyan); color: var(--cyan); }
+.unit-btn.selected { background: rgba(0,229,255,0.25); border-color: var(--cyan); color: var(--cyan); box-shadow: 0 0 10px rgba(0,229,255,0.3); }
+.unit-btn:disabled { opacity: 0.3; cursor: not-allowed; }
+.build-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px; }
+.build-btn { background: rgba(255,171,0,0.08); border: 1px solid rgba(255,171,0,0.2); color: #ccc; padding: 8px 4px; border-radius: 4px; cursor: pointer; font-size: 11px; text-align: center; transition: all 0.2s; }
+.build-btn:hover { background: rgba(255,171,0,0.2); border-color: var(--amber); color: var(--amber); }
+.build-btn.selected { background: rgba(255,171,0,0.25); border-color: var(--amber); color: var(--amber); box-shadow: 0 0 10px rgba(255,171,0,0.3); }
+.build-btn:disabled { opacity: 0.3; cursor: not-allowed; }
+#log { flex: 1; padding: 8px 16px; font-family: monospace; font-size: 11px; color: #888; overflow-y: auto; min-height: 100px; }
+#log .entry { margin-bottom: 2px; }
+#log .entry.warn { color: var(--amber); }
+#log .entry.error { color: var(--red); }
+#log .entry.success { color: var(--green); }
+canvas { display: block; cursor: crosshair; }
+#tooltip { position: absolute; background: var(--panel); border: 1px solid var(--cyan); padding: 8px 12px; border-radius: 4px; font-size: 12px; pointer-events: none; display: none; z-index: 100; }
+#game-over { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); background: var(--panel); border: 2px solid var(--cyan); padding: 32px; border-radius: 8px; text-align: center; z-index: 200; display: none; }
+#game-over h1 { font-size: 28px; margin-bottom: 16px; }
+#game-over button { background: var(--cyan); color: #000; border: none; padding: 12px 24px; border-radius: 4px; font-size: 16px; cursor: pointer; font-weight: 600; }
+#game-over button:hover { background: #00b8d4; }
+#minimap { width: 100%; height: 120px; background: rgba(0,0,0,0.5); border-top: 1px solid rgba(0,229,255,0.2); position: relative; }
+#minimap-canvas { width: 100%; height: 100%; }
+#controls-hint { position: absolute; bottom: 8px; left: 8px; background: rgba(0,0,0,0.7); padding: 6px 10px; border-radius: 4px; font-size: 10px; color: #666; }
+</style>
+</head>
+<body>
+<div id="game-container">
+  <div id="map-panel">
+    <canvas id="game-canvas"></canvas>
+    <div id="minimap"><canvas id="minimap-canvas"></canvas></div>
+    <div id="tooltip"></div>
+    <div id="controls-hint">左鍵: 選取/移動 | 右鍵: 攻擊移動 | 中鍵: 暫停 | 數字鍵: 快速選取</div>
+    <div id="game-over">
+      <h1 id="game-over-title"></h1>
+      <p id="game-over-msg"></p>
+      <button onclick="location.reload()">重新開始</button>
+    </div>
+  </div>
+  <div id="sidebar">
+    <h2>⚔️ RTS Command</h2>
+    <div class="panel-section">
+      <h3>資源</h3>
+      <div class="resource-bar">
+        <div class="resource metal"><span class="icon">⛏️</span> <span id="metal-count">100</span></div>
+        <div class="resource crystal"><span class="icon">💎</span> <span id="crystal-count">50</span></div>
+        <div class="resource energy"><span class="icon">⚡</span> <span id="energy-count">100</span></div>
+      </div>
+    </div>
+    <div class="panel-section">
+      <h3>生產單位</h3>
+      <div class="unit-grid">
+        <button class="unit-btn" data-unit="scout" onclick="selectUnit('scout')">🔹 偵查車<br><small>20⛏️ 2⚡</small></button>
+        <button class="unit-btn" data-unit="tank" onclick="selectUnit('tank')">🔶 坦克<br><small>50⛏️ 5⚡</small></button>
+        <button class="unit-btn" data-unit="bomber" onclick="selectUnit('bomber')">🔷 轟炸機<br><small>80⛏️ 8⚡</small></button>
+        <button class="unit-btn" data-unit="sniper" onclick="selectUnit('sniper')">🔸 狙擊兵<br><small>40⛏️ 4⚡</small></button>
+        <button class="unit-btn" data-unit="engineer" onclick="selectUnit('engineer')">🔹 工程兵<br><small>30⛏️ 3⚡</small></button>
+        <button class="unit-btn" data-unit="heavy" onclick="selectUnit('heavy')">🔶 重戰<br><small>150⛏️ 15⚡</small></button>
+      </div>
+    </div>
+    <div class="panel-section">
+      <h3>建造設施</h3>
+      <div class="build-grid">
+        <button class="build-btn" data-build="barracks" onclick="selectBuild('barracks')">🏭 兵營<br><small>100⛏️</small></button>
+        <button class="build-btn" data-build="factory" onclick="selectBuild('factory')">🏗️ 工廠<br><small>200⛏️ 20⚡</small></button>
+        <button class="build-btn" data-build="turret" onclick="selectBuild('turret')">🔫 砲塔<br><small>50⛏️</small></button>
+        <button class="build-btn" data-build="generator" onclick="selectBuild('generator')">⚡ 發電廠<br><small>80⛏️ 10💎</small></button>
+        <button class="build-btn" data-build="mine" onclick="selectBuild('mine')">⛏️ 礦場<br><small>60⛏️ 5💎</small></button>
+        <button class="build-btn" data-build="shield" onclick="selectBuild('shield')">🛡️ 護盾<br><small>120⛏️ 15💎</small></button>
+      </div>
+    </div>
+    <div id="log"><div class="entry">⚡ 基地初始化完成</div><div class="entry">📡 偵察機已派出</div></div>
+  </div>
+</div>
+<script>
+const canvas = document.getElementById('game-canvas');
+const ctx = canvas.getContext('2d');
+const minimapCanvas = document.getElementById('minimap-canvas');
+const minimapCtx = minimapCanvas.getContext('2d');
+let W, H;
+function resize() {
+  const mapPanel = document.getElementById('map-panel');
+  W = mapPanel.clientWidth;
+  H = mapPanel.clientHeight - 120;
+  canvas.width = W; canvas.height = H;
+  minimapCanvas.width = mapPanel.clientWidth;
+  minimapCanvas.height = 120;
+}
+resize();
+window.addEventListener('resize', resize);
+const GRID = 40;
+let selectedUnit = null;
+let selectedBuild = null;
+let buildMode = false;
+let gameTime = 0;
+let gameOver = false;
+let paused = false;
+const resources = { metal: 100, crystal: 50, energy: 100 };
+const units = [];
+const buildings = [];
+const projectiles = [];
+const particles = [];
+const crystals = [];
+const enemyUnits = [];
+const enemyBuildings = [];
+let camera = { x: 0, y: 0 };
+let selectionRect = null;
+let mouseDown = false;
+let mouseStart = { x: 0, y: 0 };
+let mousePos = { x: 0, y: 0 };
+let rightClickPos = null;
+function addLog(msg, type = '') {
+  const log = document.getElementById('log');
+  const entry = document.createElement('div');
+  entry.className = 'entry ' + type;
+  entry.textContent = `[${Math.floor(gameTime/60)}:${String(Math.floor(gameTime%60)).padStart(2,'0')}] ${msg}`;
+  log.appendChild(entry);
+  log.scrollTop = log.scrollHeight;
+  if (log.children.length > 50) log.removeChild(log.firstChild);
+}
+function dist(a, b) { return Math.hypot(a.x - b.x, a.y - b.y); }
+function lerp(a, b, t) { return a + (b - a) * t; }
+function clamp(v, min, max) { return Math.max(min, Math.min(max, v)); }
+// Crystal placement
+function initCrystals() {
+  for (let i = 0; i < 15; i++) {
+    crystals.push({
+      x: 100 + Math.random() * (W - 200),
+      y: 50 + Math.random() * (H - 100),
+      value: 5 + Math.floor(Math.random() * 20),
+      pulse: Math.random() * Math.PI * 2,
+      type: Math.random() > 0.5 ? 'metal' : 'crystal'
+    });
+  }
+}
+// Base initialization
+function initBases() {
+  buildings.push({
+    x: W * 0.15, y: H * 0.5, type: 'command', owner: 'player',
+    hp: 500, maxHp: 500, size: 40,
+    w: 60, h: 50, shield: 0, maxShield: 100
+  });
+  enemyBuildings.push({
+    x: W * 0.85, y: H * 0.5, type: 'command', owner: 'enemy',
+    hp: 500, maxHp: 500, size: 40,
+    w: 60, h: 50, shield: 0, maxShield: 100
+  });
+}
+// Unit types
+const unitTypes = {
+  scout: { hp: 30, speed: 3, range: 60, damage: 5, cost: { metal: 20, crystal: 0, energy: 2 }, size: 8, color: '#00e5ff' },
+  tank: { hp: 80, speed: 1.5, range: 100, damage: 15, cost: { metal: 50, crystal: 0, energy: 5 }, size: 12, color: '#ffab00' },
+  bomber: { hp: 40, speed: 4, range: 150, damage: 25, cost: { metal: 80, crystal: 0, energy: 8 }, size: 14, color: '#b388ff' },
+  sniper: { hp: 20, speed: 2, range: 200, damage: 40, cost: { metal: 40, crystal: 0, energy: 4 }, size: 10, color: '#00e676' },
+  engineer: { hp: 25, speed: 1.8, range: 40, damage: 3, cost: { metal: 30, crystal: 0, energy: 3 }, size: 10, color: '#ff9800' },
+  heavy: { hp: 200, speed: 1, range: 80, damage: 35, cost: { metal: 150, crystal: 0, energy: 15 }, size: 16, color: '#f44336' }
+};
+const buildTypes = {
+  barracks: { cost: { metal: 100 }, hp: 200, size: 35, color: '#ff6d00' },
+  factory: { cost: { metal: 200, crystal: 20 }, hp: 300, size: 45, color: '#d84315' },
+  turret: { cost: { metal: 50 }, hp: 100, size: 20, color: '#795548' },
+  generator: { cost: { metal: 80, crystal: 10 }, hp: 150, size: 30, color: '#00e5ff' },
+  mine: { cost: { metal: 60, crystal: 5 }, hp: 120, size: 35, color: '#ffab00' },
+  shield: { cost: { metal: 120, crystal: 15 }, hp: 250, size: 30, color: '#00e676' }
+};
+function createUnit(type, x, y, owner = 'player') {
+  const def = unitTypes[type];
+  if (!def) return;
+  units.push({
+    x, y, type, owner,
+    hp: def.hp, maxHp: def.hp,
+    speed: def.speed, range: def.range,
+    damage: def.damage, size: def.size,
+    color: def.color,
+    target: null, moveTarget: null,
+    cooldown: 0, angle: 0,
+    id: Date.now() + Math.random()
+  });
+}
+function createBuilding(type, x, y, owner = 'player') {
+  const def = buildTypes[type];
+  if (!def) return;
+  const b = {
+    x, y, type, owner,
+    hp: def.hp, maxHp: def.hp,
+    size: def.size, color: def.color,
+    shield: 0, maxShield: 50,
+    cooldown: 0, angle: 0,
+    production: null, prodTimer: 0,
+    w: 50, h: 40
+  };
+  if (owner === 'player') buildings.push(b);
+  else enemyBuildings.push(b);
+  return b;
+}
+function selectUnit(type) {
+  selectedBuild = null;
+  buildMode = false;
+  document.querySelectorAll('.build-btn').forEach(b => b.classList.remove('selected'));
+  const btn = document.querySelector(`.unit-btn[data-unit="${type}"]`);
+  btn.classList.toggle('selected');
+  selectedUnit = selectedUnit === type ? null : type;
+}
+function selectBuild(type) {
+  selectedUnit = null;
+  document.querySelectorAll('.unit-btn').forEach(b => b.classList.remove('selected'));
+  const btn = document.querySelector(`.build-btn[data-build="${type}"]`);
+  btn.classList.toggle('selected');
+  if (btn.classList.contains('selected')) {
+    buildMode = true;
+    selectedBuild = type;
+  } else {
+    buildMode = false;
+    selectedBuild = null;
+  }
+}
+function canAfford(cost) {
+  if (!cost) return true;
+  return resources.metal >= (cost.metal || 0) && resources.crystal >= (cost.crystal || 0) && resources.energy >= (cost.energy || 0);
+}
+function spend(cost) {
+  resources.metal -= (cost.metal || 0);
+  resources.crystal -= (cost.crystal || 0);
+  resources.energy -= (cost.energy || 0);
+}
+function updateResources() {
+  document.getElementById('metal-count').textContent = Math.floor(resources.metal);
+  document.getElementById('crystal-count').textContent = Math.floor(resources.crystal);
+  document.getElementById('energy-count').textContent = Math.floor(resources.energy);
+  // Update button states
+  document.querySelectorAll('.unit-btn').forEach(btn => {
+    const type = btn.dataset.unit;
+    if (unitTypes[type]) {
+      btn.disabled = !canAfford(unitTypes[type].cost);
+    }
+  });
+  document.querySelectorAll('.build-btn').forEach(btn => {
+    const type = btn.dataset.build;
+    if (buildTypes[type]) {
+      btn.disabled = !canAfford(buildTypes[type].cost);
+    }
+  });
+}
+function spawnParticles(x, y, count, color, speed = 2) {
+  for (let i = 0; i < count; i++) {
+    const angle = Math.random() * Math.PI * 2;
+    const vel = Math.random() * speed;
+    particles.push({
+      x, y, vx: Math.cos(angle) * vel, vy: Math.sin(angle) * vel,
+      life: 30 + Math.random() * 20, maxLife: 50, color, size: 1 + Math.random() * 2
+    });
+  }
+}
+function createProjectile(x, y, tx, ty, damage, color, owner) {
+  const angle = Math.atan2(ty - y, tx - x);
+  const speed = 5;
+  projectiles.push({ x, y, vx: Math.cos(angle) * speed, vy: Math.sin(angle) * speed, damage, color, owner, life: 120 });
+}
+function getTarget(unit, targets) {
+  let closest = null;
+  let closestDist = unit.range;
+  for (const t of targets) {
+    if (t.hp <= 0) continue;
+    const d = dist(unit, t);
+    if (d < closestDist) {
+      closest = t;
+      closestDist = d;
+    }
+  }
+  return closest;
+}
+function unitAttack(unit, targets) {
+  const target = getTarget(unit, targets);
+  if (!target) {
+    unit.target = null;
+    return;
+  }
+  unit.target = target;
+  if (unit.cooldown <= 0) {
+    createProjectile(unit.x, unit.y, target.x, target.y, unit.damage, unit.color, unit.owner);
+    unit.cooldown = 30;
+  }
+}
+function moveUnit(unit, targetX, targetY) {
+  unit.moveTarget = { x: targetX, y: targetY };
+}
+function handleRightClick(x, y) {
+  if (!selectedUnit) return;
+  // Attack move
+  const targets = units.filter(u => u.owner === 'enemy');
+  const buildingTargets = enemyBuildings.filter(b => b.hp > 0);
+  let target = null;
+  let closestDist = 30;
+  for (const b of buildingTargets) {
+    const d = dist({ x, y }, b);
+    if (d < closestDist) { target = b; closestDist = d; }
+  }
+  for (const u of targets) {
+    const d = dist({ x, y }, u);
+    if (d < closestDist) { target = u; closestDist = d; }
+  }
+  // Spawn units at player base
+  const base = buildings.find(b => b.type === 'command' && b.hp > 0);
+  if (base && canAfford(unitTypes[selectedUnit].cost)) {
+    spend(unitTypes[selectedUnit].cost);
+    createUnit(selectedUnit, base.x + 40, base.y + (units.filter(u => u.owner === 'player').length % 3) * 20, 'player');
+    addLog(`🚀 ${selectedUnit} 已派出`, 'success');
+    if (target) {
+      const newUnit = units[units.length - 1];
+      newUnit.moveTarget = { x: target.x, y: target.y };
+    }
+  } else if (!canAfford(unitTypes[selectedUnit].cost)) {
+    addLog('❌ 資源不足！', 'error');
+  }
+}
+function handleLeftClick(x, y) {
+  if (buildMode && selectedBuild) {
+    // Place building
+    const def = buildTypes[selectedBuild];
+    if (canAfford(def.cost)) {
+      spend(def.cost);
+      createBuilding(selectedBuild, x, y, 'player');
+      spawnParticles(x, y, 15, '#ffab00', 3);
+      addLog(`🏗️ ${selectedBuild} 建造完成`, 'success');
+      buildMode = false;
+      selectedBuild = null;
+      document.querySelectorAll('.build-btn').forEach(b => b.classList.remove('selected'));
+    } else {
+      addLog('❌ 資源不足！', 'error');
+    }
+    return;
+  }
+  // Select units
+  const clicked = units.filter(u => u.owner === 'player' && dist({ x, y }, u) < u.size + 5);
+  if (clicked.length > 0) {
+    clicked[0].selected = true;
+  }
+}
+canvas.addEventListener('mousedown', e => {
+  if (gameOver) return;
+  const rect = canvas.getBoundingClientRect();
+  if (e.button === 2) {
+    handleRightClick(e.clientX - rect.left, e.clientY - rect.top);
+    e.preventDefault();
+  } else if (e.button === 0) {
+    handleLeftClick(e.clientX - rect.left, e.clientY - rect.top);
+    mouseDown = true;
+    mouseStart = { x: e.clientX - rect.left, y: e.clientY - rect.top };
+  }
+});
+canvas.addEventListener('mousemove', e => {
+  const rect = canvas.getBoundingClientRect();
+  mousePos = { x: e.clientX - rect.left, y: e.clientY - rect.top };
+});
+canvas.addEventListener('mouseup', e => {
+  if (mouseDown && e.button === 0) {
+    if (Math.abs(mousePos.x - mouseStart.x) > 5 || Math.abs(mousePos.y - mouseStart.y) > 5) {
+      // Rectangle selection
+      const s = { x: Math.min(mouseStart.x, mousePos.x), y: Math.min(mouseStart.y, mousePos.y), w: Math.abs(mousePos.x - mouseStart.x), h: Math.abs(mousePos.y - mouseStart.y) };
+      units.filter(u => u.owner === 'player').forEach(u => {
+        if (u.x >= s.x && u.x <= s.x + s.w && u.y >= s.y && u.y <= s.y + s.h) {
+          u.moveTarget = { x: mousePos.x, y: mousePos.y };
+        }
+      });
+    }
+    mouseDown = false;
+  }
+});
+canvas.addEventListener('contextmenu', e => e.preventDefault());
+// AI Logic
+let aiTimer = 0;
+function enemyAI() {
+  aiTimer++;
+  if (aiTimer % 120 !== 0) return; // Every 2 seconds
+  // Resource generation
+  resources.metal += 0.5;
+  resources.crystal += 0.1;
+  // Build if possible
+  if (buildings.filter(b => b.type === 'factory').length < 2 && canAfford({ metal: 200, crystal: 20 })) {
+    spend({ metal: 200, crystal: 20 });
+    createBuilding('factory', W * 0.85 - 100, H * 0.3 + Math.random() * H * 0.4, 'enemy');
+    addLog('🤖 敵人建造了工廠', 'warn');
+  }
+  // Spawn units
+  const factories = buildings.filter(b => b.type === 'factory' && b.hp > 0);
+  if (factories.length > 0 && Math.random() < 0.3) {
+    const f = factories[0];
+    const types = ['scout', 'tank', 'sniper'];
+    const type = types[Math.floor(Math.random() * types.length)];
+    if (canAfford(unitTypes[type].cost)) {
+      spend(unitTypes[type].cost);
+      createUnit(type, f.x - 30, f.y + (Math.random() - 0.5) * 40, 'enemy');
+      addLog(`🤖 敵人派出 ${type}`, 'warn');
+    }
+  }
+  // Attack player buildings
+  const enemyUnitsList = units.filter(u => u.owner === 'enemy' && u.hp > 0);
+  const playerBuildings = buildings.filter(b => b.hp > 0);
+  for (const eu of enemyUnitsList) {
+    if (!eu.moveTarget || dist(eu, eu.moveTarget) < 10) {
+      const target = playerBuildings[Math.floor(Math.random() * playerBuildings.length)];
+      if (target) eu.moveTarget = { x: target.x, y: target.y };
+    }
+  }
+}
+function update() {
+  if (gameOver || paused) return;
+  gameTime++;
+  updateResources();
+  // Update particles
+  for (let i = particles.length - 1; i >= 0; i--) {
+    const p = particles[i];
+    p.x += p.vx;
+    p.y += p.vy;
+    p.vx *= 0.95;
+    p.vy *= 0.95;
+    p.life--;
+    if (p.life <= 0) particles.splice(i, 1);
+  }
+  // Update projectiles
+  for (let i = projectiles.length - 1; i >= 0; i--) {
+    const proj = projectiles[i];
+    proj.x += proj.vx;
+    proj.y += proj.vy;
+    proj.life--;
+    // Check hit
+    const targets = proj.owner === 'player' ? enemyBuildings : buildings;
+    for (const b of targets) {
+      if (dist(proj, b) < b.size + 5) {
+        b.hp -= proj.damage;
+        spawnParticles(proj.x, proj.y, 5, '#ff1744', 2);
+        if (b.hp <= 0) {
+          spawnParticles(b.x, b.y, 20, b.color, 4);
+          addLog(`💥 ${b.type} 被摧毀！`, 'error');
+          // Check game over
+          if (b.type === 'command') {
+            gameOver = true;
+            document.getElementById('game-over-title').textContent = '基地毀滅！';
+            document.getElementById('game-over-title').style.color = 'var(--red)';
+            document.getElementById('game-over-msg').textContent = '你的指揮中心已被摧毀。';
+            document.getElementById('game-over').style.display = 'block';
+          }
+        }
+        projectiles.splice(i, 1);
+        break;
+      }
+    }
+    if (proj.life <= 0 && projectiles[i] === proj) projectiles.splice(i, 1);
+  }
+  // Update units
+  for (let i = units.length - 1; i >= 0; i--) {
+    const u = units[i];
+    if (u.hp <= 0) {
+      spawnParticles(u.x, u.y, 15, u.color, 3);
+      units.splice(i, 1);
+      continue;
+    }
+    // Movement
+    if (u.moveTarget) {
+      const dx = u.moveTarget.x - u.x;
+      const dy = u.moveTarget.y - u.y;
+      const d = Math.hypot(dx, dy);
+      if (d > 2) {
+        u.x += (dx / d) * u.speed;
+        u.y += (dy / d) * u.speed;
+      } else {
+        u.moveTarget = null;
+      }
+    }
+    // Attack
+    if (u.cooldown > 0) u.cooldown--;
+    const targets = u.owner === 'player' ? enemyBuildings : buildings;
+    if (dist(u, targets[0] || { x: -1000, y: -1000 }) < u.range * 2 || targets.some(t => t.hp > 0 && dist(u, t) < u.range)) {
+      unitAttack(u, targets);
+    }
+    // Crystal mining
+    if (u.type === 'scout' || u.type === 'engineer') {
+      for (let j = crystals.length - 1; j >= 0; j--) {
+        const c = crystals[j];
+        if (dist(u, c) < 20 && c.value > 0) {
+          if (u.type === 'scout') {
+            resources.metal += c.value * 0.1;
+          } else {
+            resources.crystal += c.value * 0.1;
+          }
+          c.value -= 0.5;
+          if (c.value <= 0) {
+            spawnParticles(c.x, c.y, 8, c.type === 'metal' ? '#ffab00' : '#00e5ff', 2);
+            crystals.splice(j, 1);
+          }
+        }
+      }
+    }
+  }
+  // Enemy AI
+  enemyAI();
+  // Update enemy units
+  for (let i = enemyUnits.length - 1; i >= 0; i--) {
+    const u = enemyUnits[i];
+    if (u.hp <= 0) { enemyUnits.splice(i, 1); continue; }
+    if (u.moveTarget) {
+      const dx = u.moveTarget.x - u.x;
+      const dy = u.moveTarget.y - u.y;
+      const d = Math.hypot(dx, dy);
+      if (d > 2) {
+        u.x += (dx / d) * u.speed;
+        u.y += (dy / d) * u.speed;
+      } else {
+        u.moveTarget = null;
+      }
+    }
+  }
+  // Crystal pulse animation
+  crystals.forEach(c => { c.pulse += 0.05; });
+}
+function drawGrid() {
+  ctx.strokeStyle = 'rgba(0, 229, 255, 0.04)';
+  ctx.lineWidth = 1;
+  for (let x = 0; x < W; x += GRID) {
+    ctx.beginPath();
+    ctx.moveTo(x, 0);
+    ctx.lineTo(x, H);
+    ctx.stroke();
+  }
+  for (let y = 0; y < H; y += GRID) {
+    ctx.beginPath();
+    ctx.moveTo(0, y);
+    ctx.lineTo(W, y);
+    ctx.stroke();
+  }
+}
+function drawCrystal(c) {
+  const pulse = Math.sin(c.pulse) * 0.3 + 0.7;
+  ctx.save();
+  ctx.globalAlpha = pulse;
+  ctx.fillStyle = c.type === 'metal' ? '#ffab00' : '#00e5ff';
+  ctx.beginPath();
+  // Hexagonal shape
+  for (let i = 0; i < 6; i++) {
+    const angle = (Math.PI / 3) * i - Math.PI / 6;
+    const r = 8 + Math.sin(c.pulse + i) * 2;
+    const x = c.x + Math.cos(angle) * r;
+    const y = c.y + Math.sin(angle) * r;
+    if (i === 0) ctx.moveTo(x, y);
+    else ctx.lineTo(x, y);
+  }
+  ctx.closePath();
+  ctx.fill();
+  ctx.restore();
+  // Value indicator
+  ctx.fillStyle = '#fff';
+  ctx.font = '8px monospace';
+  ctx.textAlign = 'center';
+  ctx.fillText(Math.floor(c.value), c.x, c.y - 12);
+}
+function drawBuilding(b) {
+  ctx.save();
+  // Shield effect
+  if (b.shield > 0) {
+    ctx.strokeStyle = 'rgba(0, 230, 118, 0.5)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(b.x, b.y, b.size + 5, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+  // Building body
+  ctx.fillStyle = b.color;
+  ctx.fillRect(b.x - b.w / 2, b.y - b.h / 2, b.w, b.h);
+  // Border
+  ctx.strokeStyle = 'rgba(255,255,255,0.3)';
+  ctx.lineWidth = 1;
+  ctx.strokeRect(b.x - b.w / 2, b.y - b.h / 2, b.w, b.h);
+  // HP bar
+  const barW = 40;
+  const hpRatio = b.hp / b.maxHp;
+  ctx.fillStyle = '#333';
+  ctx.fillRect(b.x - barW / 2, b.y - b.h / 2 - 8, barW, 4);
+  ctx.fillStyle = hpRatio > 0.5 ? '#00e676' : hpRatio > 0.25 ? '#ffab00' : '#ff1744';
+  ctx.fillRect(b.x - barW / 2, b.y - b.h / 2 - 8, barW * hpRatio, 4);
+  // Type label
+  ctx.fillStyle = '#fff';
+  ctx.font = '8px monospace';
+  ctx.textAlign = 'center';
+  ctx.fillText(b.type.toUpperCase(), b.x, b.y + 4);
+  ctx.restore();
+}
+function drawUnit(u) {
+  ctx.save();
+  // Selection ring
+  if (u.selected) {
+    ctx.strokeStyle = 'rgba(0, 229, 255, 0.8)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(u.x, u.y, u.size + 5, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+  // Unit body
+  ctx.fillStyle = u.color;
+  ctx.beginPath();
+  // Diamond shape
+  ctx.moveTo(u.x, u.y - u.size);
+  ctx.lineTo(u.x + u.size, u.y);
+  ctx.lineTo(u.x, u.y + u.size);
+  ctx.lineTo(u.x - u.size, u.y);
+  ctx.closePath();
+  ctx.fill();
+  // HP bar
+  const barW = 20;
+  const hpRatio = u.hp / u.maxHp;
+  ctx.fillStyle = '#333';
+  ctx.fillRect(u.x - barW / 2, u.y - u.size - 8, barW, 3);
+  ctx.fillStyle = hpRatio > 0.5 ? '#00e676' : hpRatio > 0.25 ? '#ffab00' : '#ff1744';
+  ctx.fillRect(u.x - barW / 2, u.y - u.size - 8, barW * hpRatio, 3);
+  // Owner indicator
+  if (u.owner === 'enemy') {
+    ctx.fillStyle = 'rgba(255, 23, 68, 0.5)';
+    ctx.beginPath();
+    ctx.arc(u.x, u.y, u.size, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.restore();
+}
+function drawProjectile(proj) {
+  ctx.save();
+  ctx.fillStyle = proj.color;
+  ctx.shadowColor = proj.color;
+  ctx.shadowBlur = 8;
+  ctx.beginPath();
+  ctx.arc(proj.x, proj.y, 2, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+}
+function drawParticles() {
+  particles.forEach(p => {
+    const alpha = p.life / p.maxLife;
+    ctx.fillStyle = p.color;
+    ctx.globalAlpha = alpha;
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2);
+    ctx.fill();
+  });
+  ctx.globalAlpha = 1;
+}
+function drawSelectionRect() {
+  if (mouseDown) {
+    const x = Math.min(mouseStart.x, mousePos.x);
+    const y = Math.min(mouseStart.y, mousePos.y);
+    const w = Math.abs(mousePos.x - mouseStart.x);
+    const h = Math.abs(mousePos.y - mouseStart.y);
+    ctx.strokeStyle = 'rgba(0, 229, 255, 0.6)';
+    ctx.lineWidth = 1;
+    ctx.setLineDash([5, 5]);
+    ctx.strokeRect(x, y, w, h);
+    ctx.setLineDash([]);
+  }
+}
+function drawBuildPreview() {
+  if (buildMode && selectedBuild) {
+    const def = buildTypes[selectedBuild];
+    ctx.save();
+    ctx.globalAlpha = 0.5;
+    ctx.fillStyle = def.color;
+    ctx.fillRect(mousePos.x - 25, mousePos.y - 20, 50, 40);
+    ctx.strokeStyle = '#fff';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(mousePos.x - 25, mousePos.y - 20, 50, 40);
+    ctx.restore();
+  }
+}
+function drawMinimap() {
+  minimapCtx.fillStyle = 'rgba(0, 0, 0, 0.8)';
+  minimapCtx.fillRect(0, 0, minimapCanvas.width, minimapCanvas.height);
+  // Draw crystals
+  crystals.forEach(c => {
+    minimapCtx.fillStyle = c.type === 'metal' ? '#ffab00' : '#00e5ff';
+    minimapCtx.fillRect(c.x / W * minimapCanvas.width, c.y / H * minimapCanvas.height, 2, 2);
+  });
+  // Draw buildings
+  buildings.forEach(b => {
+    minimapCtx.fillStyle = '#00e676';
+    minimapCtx.fillRect(b.x / W * minimapCanvas.width - 2, b.y / H * minimapCanvas.height - 2, 4, 4);
+  });
+  enemyBuildings.forEach(b => {
+    minimapCtx.fillStyle = '#ff1744';
+    minimapCtx.fillRect(b.x / W * minimapCanvas.width - 2, b.y / H * minimapCanvas.height - 2, 4, 4);
+  });
+  // Draw units
+  units.forEach(u => {
+    minimapCtx.fillStyle = u.owner === 'player' ? '#00e5ff' : '#ff1744';
+    minimapCtx.fillRect(u.x / W * minimapCanvas.width - 1, u.y / H * minimapCanvas.height - 1, 2, 2);
+  });
+}
+function draw() {
+  ctx.fillStyle = '#0a0e17';
+  ctx.fillRect(0, 0, W, H);
+  drawGrid();
+  // Crystals
+  crystals.forEach(drawCrystal);
+  // Buildings
+  buildings.forEach(drawBuilding);
+  enemyBuildings.forEach(drawBuilding);
+  // Units
+  units.forEach(drawUnit);
+  // Projectiles
+  projectiles.forEach(drawProjectile);
+  // Particles
+  drawParticles();
+  // Build preview
+  drawBuildPreview();
+  // Selection rect
+  drawSelectionRect();
+  // Draw minimap
+  drawMinimap();
+}
+function gameLoop() {
+  update();
+  draw();
+  requestAnimationFrame(gameLoop);
+}
+// Initialize
+initCrystals();
+initBases();
+addLog('🎮 遊戲開始！左鍵建造，右鍵派出單位', 'success');
+gameLoop();
+// Keyboard shortcuts
+document.addEventListener('keydown', e => {
+  const key = e.key;
+  if (key === '1') selectUnit('scout');
+  if (key === '2') selectUnit('tank');
+  if (key === '3') selectUnit('bomber');
+  if (key === '4') selectUnit('sniper');
+  if (key === '5') selectUnit('engineer');
+  if (key === '6') selectUnit('heavy');
+  if (key === ' ') paused = !paused;
+  if (key === 'Escape') {
+    buildMode = false;
+    selectedBuild = null;
+    document.querySelectorAll('.build-btn').forEach(b => b.classList.remove('selected'));
+  }
+});
+</script>
+</body>
+</html>
